@@ -1,0 +1,10 @@
+{
+  "name": "missionmischief-goodwill",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": { "fetch": "node scripts/fetch-goodwill.js" },
+  "dependencies": {
+    "dotenv": "^16.0.0",
+    "node-fetch": "^3.3.2"
+  }
+}
