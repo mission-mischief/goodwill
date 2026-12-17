@@ -2,16 +2,20 @@ import 'dotenv/config';
 import fetch from 'node-fetch';
 import { writeFileSync, mkdirSync } from 'fs';
 
-const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+const OVERPASS_MIRRORS = [
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+];
+
+// Bounding box covers contiguous US + Alaska + Hawaii
+const BBOX = '18.0,-180.0,72.0,-60.0';
 
 const QUERY = `
 [out:json][timeout:180];
-area["ISO3166-1"="US"][admin_level=2]->.usa;
 (
-  node["shop"="charity"]["name"~"Goodwill",i](area.usa);
-  way["shop"="charity"]["name"~"Goodwill",i](area.usa);
-  node["shop"="second_hand"]["name"~"Goodwill",i](area.usa);
-  way["shop"="second_hand"]["name"~"Goodwill",i](area.usa);
+  node["shop"~"charity|second_hand|thrift_store"]["name"~"Goodwill",i](${BBOX});
+  way["shop"~"charity|second_hand|thrift_store"]["name"~"Goodwill",i](${BBOX});
 );
 out center tags;
 `;
@@ -24,18 +28,25 @@ async function main() {
   console.log('Querying Overpass for Goodwill locations...');
 
   let res;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    res = await fetch(OVERPASS_URL, {
-      method: 'POST',
-      body: `data=${encodeURIComponent(QUERY)}`,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
-    });
-    if (res.ok) break;
-    console.log(`Overpass attempt ${attempt} failed (${res.status}), retrying in ${attempt * 15}s...`);
-    if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 15000));
+  for (const mirror of OVERPASS_MIRRORS) {
+    console.log(`Trying ${mirror}...`);
+    try {
+      res = await fetch(mirror, {
+        method: 'POST',
+        body: `data=${encodeURIComponent(QUERY)}`,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('json')) break;
+      const errText = await res.text();
+      console.log(`Failed (${res.status}, ${contentType}): ${errText.slice(0, 300)}`);
+      console.log('Trying next mirror...');
+    } catch (e) {
+      console.log(`Error (${e.message}), trying next mirror...`);
+    }
   }
 
-  if (!res.ok) throw new Error(`Overpass error: ${res.status}`);
+  if (!res?.ok) throw new Error(`All Overpass mirrors failed`);
   const json = await res.json();
 
   const today = new Date().toISOString().slice(0, 10);
